@@ -29,7 +29,7 @@ jobs:
     - name: Calculate SHA256 checksum
       id: checksum
       run: |
-        CHECKSUM=$(sha256sum .pio/build/esp32dev/firmware.bin | awk '{print toupper($1)}')
+        CHECKSUM=$(sha256sum .pio/build/esp32-s3-devkitm-1/firmware.bin | awk '{print toupper($1)}')
         echo "checksum=$CHECKSUM" >> $GITHUB_OUTPUT
         echo "SHA256: $CHECKSUM"
         
@@ -39,7 +39,7 @@ jobs:
         PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
       run: |
         echo "$PRIVATE_KEY" > private_key.pem
-        openssl dgst -sha256 -sign private_key.pem -out signature.bin .pio/build/esp32dev/firmware.bin
+        openssl dgst -sha256 -sign private_key.pem -out signature.bin .pio/build/esp32-s3-devkitm-1/firmware.bin
         SIGNATURE=$(base64 -w 0 signature.bin)
         echo "signature=$SIGNATURE" >> $GITHUB_OUTPUT
         rm private_key.pem signature.bin
@@ -62,7 +62,7 @@ jobs:
       uses: softprops/action-gh-release@v1
       with:
         files: |
-          .pio/build/esp32dev/firmware.bin
+          .pio/build/esp32-s3-devkitm-1/firmware.bin
           version.json
         body: |
           ## Firmware Release ${GITHUB_REF#refs/tags/}
