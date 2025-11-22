@@ -50,16 +50,13 @@ void setup()
 
   pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
 
-  // Initialize OTA Manager
   otaManager = new OTAManager(VERSION_JSON_URL, FIRMWARE_VERSION);
   otaManager->begin();
 
-  // Check if this is first boot after OTA update
   if (otaManager->checkFirstBoot())
   {
     Serial.println("⚠️  First boot after OTA update - testing mode");
 
-    // Give device 30 seconds to stabilize before validation
     Serial.println("⏳ Waiting 30 seconds for system stabilization...");
     unsigned long startTime = millis();
     while (millis() - startTime < 30000)
@@ -89,7 +86,6 @@ void setup()
       wasWiFiConnected = true;
       onWiFiConnected();
 
-      // Validate boot after OTA if in testing mode
       if (otaManager->getCurrentBootState() == BOOT_TESTING)
       {
         if (otaManager->validateCurrentBoot())
@@ -123,15 +119,14 @@ void loop()
     break;
 
   case STATE_CONNECTED:
-    // Check WiFi status periodically
+
     if (millis() - lastWiFiCheck > 3000)
     {
       checkWiFiStatus();
       lastWiFiCheck = millis();
     }
 
-    // Check for OTA updates periodically (every hour)
-    if (millis() - lastOTACheck > 3600000) // 1 hour
+    if (millis() - lastOTACheck > 3600000)
     {
       checkAndPerformOTA();
       lastOTACheck = millis();
@@ -139,7 +134,7 @@ void loop()
     break;
 
   case STATE_OTA_UPDATE:
-    // OTA update in progress, do nothing
+
     break;
 
   case STATE_ERROR:
@@ -211,11 +206,9 @@ void checkAndPerformOTA()
     Serial.println("📦 New firmware available!");
     Serial.printf("   Version: %s\n", metadata.version.c_str());
 
-    // Play update notification sound
     melody.beep(2, 100, 100);
     delay(500);
 
-    // Perform OTA update
     Serial.println("🚀 Starting OTA update...");
 
     OTAProgress progress;
@@ -223,7 +216,6 @@ void checkAndPerformOTA()
     {
       Serial.println("✅ OTA update successful!");
       melody.play("C5 100 20 E5 100 20 G5 100 20 C6 200 200");
-      // Device will restart automatically
     }
     else
     {
@@ -252,7 +244,6 @@ void checkResetButton()
       buttonPressStart = millis();
     }
 
-    // Short press (< 3 seconds) - Check for OTA update
     if (millis() - buttonPressStart > 1000 && millis() - buttonPressStart < 3000)
     {
       if (!buttonPressed)
@@ -261,7 +252,6 @@ void checkResetButton()
       }
     }
 
-    // Long press (> 5 seconds) - Factory reset
     if (millis() - buttonPressStart > 5000)
     {
       Serial.println("\n🔄 Factory reset triggered!");
@@ -275,12 +265,11 @@ void checkResetButton()
   }
   else
   {
-    // Button released
+
     if (buttonPressed)
     {
       unsigned long pressDuration = millis() - buttonPressStart;
 
-      // Short press detected - trigger manual OTA check
       if (pressDuration >= 1000 && pressDuration < 3000)
       {
         Serial.println("\n🔍 Manual OTA check triggered!");

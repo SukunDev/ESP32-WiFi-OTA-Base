@@ -11,7 +11,6 @@
 #include <mbedtls/md.h>
 #include <esp_ota_ops.h>
 
-// OTA States
 enum OTAState
 {
   OTA_IDLE,
@@ -23,7 +22,6 @@ enum OTAState
   OTA_FAILED
 };
 
-// Boot States
 enum BootState
 {
   BOOT_NORMAL,
@@ -62,7 +60,6 @@ private:
   String remoteVersionURL;
   BootState bootState;
 
-  // RSA Public Key (PEM format) - REPLACE WITH YOUR PUBLIC KEY
   const char *publicKeyPEM =
       "-----BEGIN PUBLIC KEY-----\n"
       "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxg6pwwrW97EWN174zS6j\n"
@@ -74,9 +71,9 @@ private:
       "RQIDAQAB\n"
       "-----END PUBLIC KEY-----\n";
 
-  // Private methods
   bool fetchVersionJSON(OTAMetadata &metadata);
-  bool downloadFirmware(const String &url, uint8_t *buffer, size_t bufferSize, size_t &downloadedSize);
+  bool downloadAndInstallFirmware(const String &url, OTAMetadata &metadata);
+  bool downloadFirmware(const String &url, uint8_t **buffer, size_t &downloadedSize);
   bool verifyChecksum(const uint8_t *data, size_t length, const String &expectedChecksum);
   bool verifySignature(const uint8_t *data, size_t length, const String &signature);
   bool performOTAUpdate(const uint8_t *firmwareData, size_t firmwareSize);
@@ -99,24 +96,20 @@ public:
   OTAManager(const String &versionURL, const String &currentVer = "1.0.0");
   ~OTAManager();
 
-  // Initialization
   void begin();
   bool checkFirstBoot();
   bool validateCurrentBoot();
   void markBootSuccessful();
   void triggerRollback();
 
-  // OTA Update
   bool checkForUpdate(OTAMetadata &metadata);
   bool performUpdate(OTAProgress &progress);
-  bool performUpdate(); // Simplified version
+  bool performUpdate();
 
-  // Getters
   String getCurrentVersion() { return currentVersion; }
   BootState getCurrentBootState() { return bootState; }
   unsigned long getLastCheckTime();
 
-  // Settings
   void setAutoCheckInterval(unsigned long intervalMs);
   bool shouldCheckForUpdate();
 };

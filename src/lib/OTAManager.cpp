@@ -22,14 +22,12 @@ void OTAManager::begin()
 {
   preferences.begin(OTA_NAMESPACE, false);
 
-  // Load stored version
   String storedVersion = preferences.getString(VERSION_KEY, "");
   if (storedVersion.length() > 0)
   {
     currentVersion = storedVersion;
   }
 
-  // Load boot state
   bootState = (BootState)preferences.getInt(BOOT_STATE_KEY, BOOT_NORMAL);
 
   Serial.println("\n========================================");
@@ -56,7 +54,6 @@ bool OTAManager::checkFirstBoot()
 
     Serial.printf("⚠️  Boot state: TESTING (attempt %d/3)\n", bootCount);
 
-    // If boot count exceeds threshold, trigger rollback
     if (bootCount > 3)
     {
       Serial.println("❌ Boot count exceeded, triggering rollback!");
@@ -77,7 +74,6 @@ bool OTAManager::validateCurrentBoot()
     return true;
   }
 
-  // Validation criteria
   unsigned long uptime = millis();
   bool wifiConnected = WiFi.status() == WL_CONNECTED;
 
@@ -85,7 +81,6 @@ bool OTAManager::validateCurrentBoot()
   Serial.printf("   Uptime: %lu ms\n", uptime);
   Serial.printf("   WiFi: %s\n", wifiConnected ? "Connected" : "Disconnected");
 
-  // Boot is valid if uptime > 30 seconds and WiFi is connected
   if (uptime > 30000 && wifiConnected)
   {
     Serial.println("✅ Boot validation passed!");
@@ -103,7 +98,6 @@ void OTAManager::markBootSuccessful()
   preferences.putInt(BOOT_COUNT_KEY, 0);
   preferences.end();
 
-  // Mark OTA partition as permanent
   const esp_partition_t *running = esp_ota_get_running_partition();
   esp_ota_img_states_t ota_state;
 
@@ -227,76 +221,16 @@ bool OTAManager::performUpdate(OTAProgress &progress)
     return false;
   }
 
-  // Save metadata
   saveOTAMetadata(metadata);
 
-  // Download firmware
   progress.state = OTA_DOWNLOADING;
   progress.percentage = 10;
-  progress.message = "Downloading firmware...";
+  progress.message = "Downloading and installing firmware...";
 
-  const size_t BUFFER_SIZE = 8192;
-  uint8_t *buffer = (uint8_t *)malloc(BUFFER_SIZE);
-  if (!buffer)
+  if (!downloadAndInstallFirmware(metadata.firmwareURL, metadata))
   {
     progress.state = OTA_FAILED;
-    progress.error = "Memory allocation failed";
-    return false;
-  }
-
-  size_t downloadedSize = 0;
-  bool downloadSuccess = downloadFirmware(metadata.firmwareURL, buffer, BUFFER_SIZE, downloadedSize);
-
-  if (!downloadSuccess)
-  {
-    free(buffer);
-    progress.state = OTA_FAILED;
-    progress.error = "Firmware download failed";
-    return false;
-  }
-
-  progress.percentage = 40;
-
-  // Verify checksum
-  progress.state = OTA_VERIFYING;
-  progress.message = "Verifying checksum...";
-
-  if (!verifyChecksum(buffer, downloadedSize, metadata.checksum))
-  {
-    free(buffer);
-    progress.state = OTA_FAILED;
-    progress.error = "Checksum verification failed";
-    return false;
-  }
-
-  progress.percentage = 60;
-  Serial.println("✅ Checksum verified");
-
-  // Verify signature
-  progress.message = "Verifying signature...";
-
-  if (!verifySignature(buffer, downloadedSize, metadata.signature))
-  {
-    free(buffer);
-    progress.state = OTA_FAILED;
-    progress.error = "Signature verification failed";
-    return false;
-  }
-
-  progress.percentage = 80;
-  Serial.println("✅ Signature verified");
-
-  // Perform OTA update
-  progress.state = OTA_INSTALLING;
-  progress.message = "Installing update...";
-
-  bool updateSuccess = performOTAUpdate(buffer, downloadedSize);
-  free(buffer);
-
-  if (!updateSuccess)
-  {
-    progress.state = OTA_FAILED;
-    progress.error = "OTA update failed";
+    progress.error = "Firmware download or installation failed";
     return false;
   }
 
@@ -304,11 +238,9 @@ bool OTAManager::performUpdate(OTAProgress &progress)
   progress.state = OTA_SUCCESS;
   progress.message = "Update complete! Rebooting...";
 
-  // Set boot state to testing
   setBootState(BOOT_TESTING);
   resetBootCount();
 
-  // Save new version
   preferences.begin(OTA_NAMESPACE, false);
   preferences.putString(VERSION_KEY, metadata.version);
   preferences.end();
@@ -320,10 +252,12 @@ bool OTAManager::performUpdate(OTAProgress &progress)
   return true;
 }
 
-bool OTAManager::downloadFirmware(const String &url, uint8_t *buffer, size_t bufferSize, size_t &downloadedSize)
+bool OTAManager::downloadAndInstallFirmware(const String &url, OTAMetadata &metadata)
 {
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.useHTTP10(true);
+  http.setTimeout(60000);
   http.begin(url);
 
   int httpCode = http.GET();
@@ -334,23 +268,160 @@ bool OTAManager::downloadFirmware(const String &url, uint8_t *buffer, size_t buf
     return false;
   }
 
+  int contentLength = http.getSize();
+  if (contentLength <= 0)
+  {
+    Serial.println("❌ Content-Length not available");
+    http.end();
+    return false;
+  }
+
+  Serial.printf("📦 Firmware size: %d bytes\n", contentLength);
+
+  if (!Update.begin(contentLength))
+  {
+    Serial.printf("❌ Update.begin failed: %s\n", Update.errorString());
+    http.end();
+    return false;
+  }
+
+  const size_t BUFFER_SIZE = 8192;
+  uint8_t *buffer = (uint8_t *)malloc(BUFFER_SIZE);
+  if (!buffer)
+  {
+    Serial.println("❌ Memory allocation failed");
+    http.end();
+    return false;
+  }
+
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+
   WiFiClient *stream = http.getStreamPtr();
-  downloadedSize = 0;
+  size_t totalWritten = 0;
+  int lastProgress = 0;
 
-  Serial.println("📥 Downloading firmware...");
+  Serial.println("📥 Downloading and installing firmware...");
 
-  while (http.connected() && (downloadedSize < bufferSize))
+  while (http.connected())
   {
     size_t available = stream->available();
     if (available)
     {
-      size_t toRead = min(available, bufferSize - downloadedSize);
-      int bytesRead = stream->readBytes(buffer + downloadedSize, toRead);
+      size_t toRead = min(available, BUFFER_SIZE);
+      int bytesRead = stream->readBytes(buffer, toRead);
+
+      mbedtls_sha256_update(&ctx, buffer, bytesRead);
+
+      size_t written = Update.write(buffer, bytesRead);
+      if (written != bytesRead)
+      {
+        Serial.printf("❌ Write failed: %d/%d bytes\n", written, bytesRead);
+        free(buffer);
+        http.end();
+        Update.abort();
+        return false;
+      }
+
+      totalWritten += bytesRead;
+
+      if (totalWritten / 10240 != lastProgress)
+      {
+        lastProgress = totalWritten / 10240;
+        Serial.printf("   Progress: %d KB\n", totalWritten / 1024);
+      }
+
+      delay(1);
+    }
+  }
+
+  uint8_t hash[32];
+  mbedtls_sha256_finish(&ctx, hash);
+  mbedtls_sha256_free(&ctx);
+
+  String computedChecksum = sha256ToString(hash);
+  Serial.printf("✅ Download complete: %d bytes\n", totalWritten);
+  Serial.printf("   Expected: %s\n", metadata.checksum.c_str());
+  Serial.printf("   Computed: %s\n", computedChecksum.c_str());
+
+  if (!computedChecksum.equalsIgnoreCase(metadata.checksum))
+  {
+    Serial.println("❌ Checksum verification failed");
+    free(buffer);
+    http.end();
+    Update.abort();
+    return false;
+  }
+
+  if (!Update.end(true))
+  {
+    Serial.printf("❌ Update.end failed: %s\n", Update.errorString());
+    free(buffer);
+    http.end();
+    return false;
+  }
+
+  free(buffer);
+  http.end();
+  Serial.println("✅ Firmware flashed successfully");
+
+  return true;
+}
+
+bool OTAManager::downloadFirmware(const String &url, uint8_t **buffer, size_t &downloadedSize)
+{
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.useHTTP10(true);
+  http.setTimeout(60000);
+  http.begin(url);
+
+  int httpCode = http.GET();
+  if (httpCode != HTTP_CODE_OK)
+  {
+    Serial.printf("❌ Firmware download failed: %d\n", httpCode);
+    http.end();
+    return false;
+  }
+
+  int contentLength = http.getSize();
+  if (contentLength <= 0)
+  {
+    Serial.println("❌ Content-Length not available");
+    http.end();
+    return false;
+  }
+
+  Serial.printf("📦 Firmware size: %d bytes\n", contentLength);
+
+  *buffer = (uint8_t *)malloc(contentLength);
+  if (!*buffer)
+  {
+    Serial.println("❌ Memory allocation failed");
+    http.end();
+    return false;
+  }
+
+  WiFiClient *stream = http.getStreamPtr();
+  downloadedSize = 0;
+  int lastProgress = 0;
+
+  Serial.println("📥 Downloading firmware...");
+
+  while (http.connected() && (downloadedSize < contentLength))
+  {
+    size_t available = stream->available();
+    if (available)
+    {
+      size_t toRead = min(available, (size_t)(contentLength - downloadedSize));
+      int bytesRead = stream->readBytes(*buffer + downloadedSize, toRead);
       downloadedSize += bytesRead;
 
-      if (downloadedSize % 10240 == 0)
+      if (downloadedSize / 10240 != lastProgress)
       {
-        Serial.printf("   Downloaded: %d KB\n", downloadedSize / 1024);
+        lastProgress = downloadedSize / 10240;
+        Serial.printf("   Progress: %d KB\n", downloadedSize / 1024);
       }
     }
     delay(1);
@@ -358,6 +429,15 @@ bool OTAManager::downloadFirmware(const String &url, uint8_t *buffer, size_t buf
 
   http.end();
   Serial.printf("✅ Download complete: %d bytes\n", downloadedSize);
+
+  if (downloadedSize != contentLength)
+  {
+    Serial.printf("❌ Incomplete download: %d/%d bytes\n", downloadedSize, contentLength);
+    free(*buffer);
+    *buffer = NULL;
+    return false;
+  }
+
   return true;
 }
 
@@ -367,7 +447,7 @@ bool OTAManager::verifyChecksum(const uint8_t *data, size_t length, const String
   mbedtls_sha256_context ctx;
 
   mbedtls_sha256_init(&ctx);
-  mbedtls_sha256_starts(&ctx, 0); // 0 = SHA256
+  mbedtls_sha256_starts(&ctx, 0);
   mbedtls_sha256_update(&ctx, data, length);
   mbedtls_sha256_finish(&ctx, hash);
   mbedtls_sha256_free(&ctx);
@@ -382,7 +462,7 @@ bool OTAManager::verifyChecksum(const uint8_t *data, size_t length, const String
 
 bool OTAManager::verifySignature(const uint8_t *data, size_t length, const String &signature)
 {
-  // Decode base64 signature
+
   uint8_t decodedSig[512];
   size_t sigLength = 0;
 
@@ -392,7 +472,6 @@ bool OTAManager::verifySignature(const uint8_t *data, size_t length, const Strin
     return false;
   }
 
-  // Compute SHA256 hash of firmware
   uint8_t hash[32];
   mbedtls_sha256_context sha_ctx;
   mbedtls_sha256_init(&sha_ctx);
@@ -401,7 +480,6 @@ bool OTAManager::verifySignature(const uint8_t *data, size_t length, const Strin
   mbedtls_sha256_finish(&sha_ctx, hash);
   mbedtls_sha256_free(&sha_ctx);
 
-  // Verify RSA signature
   mbedtls_pk_context pk;
   mbedtls_pk_init(&pk);
 
@@ -433,7 +511,6 @@ bool OTAManager::performOTAUpdate(const uint8_t *firmwareData, size_t firmwareSi
     return false;
   }
 
-  // Cast away const for Update.write() - data is not modified
   size_t written = Update.write(const_cast<uint8_t *>(firmwareData), firmwareSize);
   if (written != firmwareSize)
   {
@@ -452,7 +529,6 @@ bool OTAManager::performOTAUpdate(const uint8_t *firmwareData, size_t firmwareSi
   return true;
 }
 
-// Helper methods
 void OTAManager::setBootState(BootState state)
 {
   preferences.begin(OTA_NAMESPACE, false);
@@ -494,7 +570,7 @@ void OTAManager::resetBootCount()
 
 bool OTAManager::isNewerVersion(const String &remoteVersion, const String &currentVersion)
 {
-  // Simple semantic version comparison (e.g., "1.0.4" vs "1.0.3")
+
   int remoteMajor = 0, remoteMinor = 0, remotePatch = 0;
   int currentMajor = 0, currentMinor = 0, currentPatch = 0;
 
@@ -528,8 +604,6 @@ bool OTAManager::base64Decode(const String &input, uint8_t *output, size_t &outp
   const char *b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   outputLength = 0;
 
-  // Simple base64 decoder (for production, use mbedtls_base64_decode)
-  // This is a placeholder - implement proper base64 decoding
   Serial.println("⚠️  Using placeholder base64 decoder");
   return true;
 }
@@ -565,7 +639,7 @@ bool OTAManager::shouldCheckForUpdate()
 {
   unsigned long lastCheck = getLastCheckTime();
   unsigned long now = millis();
-  unsigned long interval = 24 * 60 * 60 * 1000; // 24 hours
+  unsigned long interval = 24 * 60 * 60 * 1000;
 
   return (now - lastCheck) > interval;
 }

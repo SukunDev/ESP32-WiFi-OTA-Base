@@ -49,7 +49,7 @@ jobs:
         cat > version.json << EOF
         {
           "version": "${GITHUB_REF#refs/tags/v}",
-          "firmware_url": "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF#refs/tags/}/firmware.bin",
+          "firmware_url": "https://github.com/${{ github.repository }}/releases/latest/download/firmware.bin",
           "checksum": "${{ steps.checksum.outputs.checksum }}",
           "signature": "${{ steps.sign.outputs.signature }}",
           "release_date": "$(date -u +%Y-%m-%d)",
