@@ -1,0 +1,9 @@
+{
+  "version": "1.0.4",
+  "firmware_url": "https://github.com/YOUR_USERNAME/YOUR_REPO/releases/download/v1.0.4/firmware.bin",
+  "checksum": "2C8E1B5A9FBB45B08A73C30C7433EF98C9D7A64B11049533AAB73D43EF2BE99A",
+  "signature": "BASE64_ENCODED_RSA_SIGNATURE_HERE",
+  "release_notes": "Bug fixes and performance improvements",
+  "min_version": "1.0.0",
+  "release_date": "2025-01-15"
+}

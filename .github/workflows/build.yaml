@@ -1,0 +1,79 @@
+name: Build and Release Firmware
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+      
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.x'
+        
+    - name: Install PlatformIO
+      run: |
+        pip install platformio
+        
+    - name: Build firmware
+      run: |
+        pio run
+        
+    - name: Calculate SHA256 checksum
+      id: checksum
+      run: |
+        CHECKSUM=$(sha256sum .pio/build/esp32dev/firmware.bin | awk '{print toupper($1)}')
+        echo "checksum=$CHECKSUM" >> $GITHUB_OUTPUT
+        echo "SHA256: $CHECKSUM"
+        
+    - name: Generate RSA signature
+      id: sign
+      env:
+        PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+      run: |
+        echo "$PRIVATE_KEY" > private_key.pem
+        openssl dgst -sha256 -sign private_key.pem -out signature.bin .pio/build/esp32dev/firmware.bin
+        SIGNATURE=$(base64 -w 0 signature.bin)
+        echo "signature=$SIGNATURE" >> $GITHUB_OUTPUT
+        rm private_key.pem signature.bin
+        
+    - name: Create version.json
+      run: |
+        cat > version.json << EOF
+        {
+          "version": "${GITHUB_REF#refs/tags/v}",
+          "firmware_url": "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF#refs/tags/}/firmware.bin",
+          "checksum": "${{ steps.checksum.outputs.checksum }}",
+          "signature": "${{ steps.sign.outputs.signature }}",
+          "release_date": "$(date -u +%Y-%m-%d)",
+          "min_version": "1.0.0"
+        }
+        EOF
+        cat version.json
+        
+    - name: Create Release
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          .pio/build/esp32dev/firmware.bin
+          version.json
+        body: |
+          ## Firmware Release ${GITHUB_REF#refs/tags/}
+          
+          **SHA256:** `${{ steps.checksum.outputs.checksum }}`
+          
+          ### Installation
+          - Download `firmware.bin`
+          - Flash using ESP32 OTA or upload via USB
+          
+          ### Verification
+          This firmware is cryptographically signed and will be verified by your device before installation.
+      env:
+        GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
