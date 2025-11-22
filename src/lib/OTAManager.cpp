@@ -173,6 +173,7 @@ bool OTAManager::checkForUpdate(OTAMetadata &metadata)
 bool OTAManager::fetchVersionJSON(OTAMetadata &metadata)
 {
   HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.begin(remoteVersionURL);
   http.setTimeout(10000);
 
@@ -322,6 +323,7 @@ bool OTAManager::performUpdate(OTAProgress &progress)
 bool OTAManager::downloadFirmware(const String &url, uint8_t *buffer, size_t bufferSize, size_t &downloadedSize)
 {
   HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.begin(url);
 
   int httpCode = http.GET();
