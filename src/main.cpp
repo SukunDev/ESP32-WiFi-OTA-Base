@@ -9,7 +9,7 @@
 #define BUZZER_PIN 17
 #define RESET_BUTTON_PIN 0
 #define FIRMWARE_VERSION "1.0.0"
-#define VERSION_JSON_URL "https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/version.json"
+#define VERSION_JSON_URL "https://raw.githubusercontent.com/SukunDev/ESP32-WiFi-OTA-Base/refs/heads/main/version.json"
 
 SoundPlayer melody(BUZZER_PIN);
 ConfigManager configManager;
